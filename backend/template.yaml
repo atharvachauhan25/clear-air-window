@@ -1,0 +1,111 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Clear Air Window - EventBridge, Lambda, and DynamoDB backend for Ahmedabad cricket air-quality confidence scoring.
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Timeout: 15
+    MemorySize: 256
+    Environment:
+      Variables:
+        TABLE_NAME: !Ref ClearAirTable
+
+Resources:
+  ClearAirTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+
+  IngestFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: ingest_handler.lambda_handler
+      Description: Scheduled EventBridge job fetching Open-Meteo AQI for Ahmedabad grounds and scoring confidence.
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ClearAirTable
+      Events:
+        ScheduledIngest:
+          Type: Schedule
+          Properties:
+            Schedule: rate(15 minutes)
+            Name: ClearAirWindow15MinIngest
+            Description: Trigger AQI ingestion every 15 minutes
+            Enabled: true
+
+  ClearAirHttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      CorsConfiguration:
+        AllowOrigins:
+          - '*'
+        AllowMethods:
+          - GET
+          - POST
+          - OPTIONS
+        AllowHeaders:
+          - Content-Type
+
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: api_handler.lambda_handler
+      Description: Serves ranked Ahmedabad grounds, confidence bands, and live what-if simulations.
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ClearAirTable
+      Events:
+        HealthCheck:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ClearAirHttpApi
+            Path: /health
+            Method: GET
+        GetGrounds:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ClearAirHttpApi
+            Path: /grounds
+            Method: GET
+        ManualIngest:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ClearAirHttpApi
+            Path: /ingest
+            Method: POST
+        GroundHistory:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ClearAirHttpApi
+            Path: /grounds/{id}/history
+            Method: GET
+        SimulateGround:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ClearAirHttpApi
+            Path: /simulate
+            Method: POST
+
+Outputs:
+  ApiEndpoint:
+    Description: Base URL for the Clear Air Window HTTP API (paste into Amplify VITE_API_URL)
+    Value: !Sub "https://${ClearAirHttpApi}.execute-api.${AWS::Region}.amazonaws.com"
+  TableName:
+    Description: DynamoDB table storing Ahmedabad ground snapshots
+    Value: !Ref ClearAirTable
