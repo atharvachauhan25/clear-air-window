@@ -1,0 +1,12 @@
+# Dependencies & build outputs
+node_modules/
+frontend/dist/
+frontend/.env
+frontend/.env.local
+.aws-sam/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.zip
+.DS_Store
+Thumbs.db
